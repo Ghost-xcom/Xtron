@@ -1,3 +1,8 @@
+/* ============================================================
+   AGRISTACK GUIDING MODEL — script.js
+   XtronChat with NLP integration (nlp.js must load first)
+   ============================================================ */
+
 class XtronChat {
     constructor() {
         this.messagesContainer = document.getElementById('messagesContainer');
@@ -48,9 +53,7 @@ class XtronChat {
             }
         };
 
-        // ⚠️ NOTE: Devanagari strings below were mojibake in the original.
-        // Replace the broken strings (like 'аӨёаӨ°аӨ•аӨҫаӨ°') with proper UTF-8
-        // (e.g. 'सरकार') and re-save the file as UTF-8 without BOM.
+        // ⚠️ UTF-8 strings — save this file as UTF-8 without BOM
         this.complexMemory = [
             {
                 id: 'ror_count',
@@ -226,6 +229,21 @@ class XtronChat {
             }
         ];
 
+        // ===== NLP INTEGRATION =====
+        // Build TF-IDF index once — used by matchComplexMemory
+        this.nlpIndex = null;
+        if (window.XtronNLP) {
+            try {
+                this.nlpIndex = window.XtronNLP.buildIndex(this.complexMemory);
+                console.log('[NLP] Index built for', this.complexMemory.length, 'memory entries');
+            } catch (err) {
+                console.warn('[NLP] Failed to build index, falling back to legacy matcher:', err);
+                this.nlpIndex = null;
+            }
+        } else {
+            console.warn('[NLP] window.XtronNLP not found — make sure nlp.js loads BEFORE script.js');
+        }
+
         this.init();
     }
 
@@ -238,8 +256,38 @@ class XtronChat {
             .trim();
     }
 
-    // ---------- COMPLEX MEMORY MATCHER (multi-intent) ----------
+    // ---------- COMPLEX MEMORY MATCHER (NLP-powered) ----------
     matchComplexMemory(userMessage) {
+        // ===== NLP INTEGRATION =====
+        if (window.XtronNLP && this.nlpIndex) {
+            const matches = window.XtronNLP.matchAll(
+                userMessage,
+                this.complexMemory,
+                this.nlpIndex,
+                0.45   // ← threshold: lower = more permissive, higher = stricter
+            );
+
+            if (matches.length === 0) return null;
+
+            // Confidence logging — open DevTools console to see why something matched
+            matches.forEach(m =>
+                console.log(
+                    `[NLP] ${m.entry.id} → score ${m.score} ` +
+                    `(kw ${m.groupHits}/${m.requiredGroups}, cos ${m.cosine})`
+                )
+            );
+
+            return matches
+                .map(m => m.entry.response)
+                .join('\n\n──────────────────────────────────────────────\n\n');
+        }
+
+        // Fallback if nlp.js didn't load
+        return this._legacyMatchComplexMemory(userMessage);
+    }
+
+    // ---------- LEGACY KEYWORD MATCHER (fallback only) ----------
+    _legacyMatchComplexMemory(userMessage) {
         const CONNECTORS = /\s+(?:and|also|with|plus|then)\s+|[,;]/i;
         const segments = userMessage
             .split(CONNECTORS)
@@ -395,13 +443,13 @@ class XtronChat {
         return bestMatch ? bestMatch.item.response : null;
     }
 
-    // ---------- BOT RESPONSE (merged — single method) ----------
+    // ---------- BOT RESPONSE (pipeline: simple → complex → default) ----------
     getBotResponse(userMessage) {
         // 1. Simple memory (logins, passwords)
         const simpleResponse = this.getSimpleMemoryResponse(userMessage);
         if (simpleResponse) return simpleResponse;
 
-        // 2. Complex memory (multi-intent keyword registry)
+        // 2. Complex memory (NLP-powered intent matching)
         const complexResponse = this.matchComplexMemory(userMessage);
         if (complexResponse) return complexResponse;
 
@@ -444,7 +492,6 @@ class XtronChat {
             return "You're welcome! 😊 Is there anything else I can help you with?";
         }
 
-        // Default fallback
         return "I'm not sure about that. 🤔 Try using the **Quick Prompts** dropdown or ask me about:\n\n• Database queries\n• Login credentials\n• Passwords\n• Excel formulas\n• Gatishakti/Janparichay\n• Mutation counts\n• Registration counts\n• Total area";
     }
 
@@ -512,7 +559,7 @@ class XtronChat {
 
         this.promptsDropdown.querySelectorAll('.prompt-item').forEach(item => {
             item.addEventListener('click', (e) => {
-                e.stopPropagation();  // ← fixed: prevent document click handler from closing first
+                e.stopPropagation();
                 const prompt = e.target.getAttribute('data-prompt');
                 this.messageInput.value = prompt;
                 this.sendMessage();
@@ -557,7 +604,7 @@ class XtronChat {
 
             if (isCodeBlock) {
                 messageDiv.innerHTML = `
-                    <div class="message-text ${messageClass}" style="font-family: monospace; white-space: pre-wrap; background: #f0f0f0; padding: 12px; border-radius: 6px; border-left: 4px solid #4a90e2;">${this.escapeHtml(text)}</div>
+                    <div class="message-text ${messageClass}" style="font-family: monospace; white-space: pre-wrap; background: #000; padding: 12px; border-radius: 4px; border-left: 4px solid #39ff88;">${this.escapeHtml(text)}</div>
                     <div class="message-time">${time}</div>
                 `;
             } else {
